@@ -1,7 +1,10 @@
 import crypto from "node:crypto";
 import vm from "node:vm";
 
-const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const DEFAULT_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+const TOKEN_TTL_SECONDS = 180;
 
 function decodeScriptString(value) {
   return value.replace(/\\u([\dA-Fa-f]{4})|\\x([\dA-Fa-f]{2})|\\([\\'"bnfrtv0])/g, (_, unicode, hex, escaped) => {
@@ -84,7 +87,9 @@ function decryptMegaPlaySource(value, script) {
   if (!value) return null;
   const encrypted = Buffer.from(value, "base64url");
   if (!encrypted.length || encrypted.length % 16) return null;
-  const values = getScriptStrings(script).filter((item) => Buffer.byteLength(item) > 0 && Buffer.byteLength(item) <= 32);
+  const values = getScriptStrings(script).filter(
+    (item) => Buffer.byteLength(item) > 0 && Buffer.byteLength(item) <= 32,
+  );
   const ivs = values.filter((item) => Buffer.byteLength(item) === 16);
   for (const keyValue of values) {
     const key = Buffer.alloc(32);
@@ -94,9 +99,10 @@ function decryptMegaPlaySource(value, script) {
         const decipher = crypto.createDecipheriv("aes-256-cbc", key, Buffer.from(ivValue));
         const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
         const data = JSON.parse(decrypted.toString("utf8"));
-        const source = data?.file ?? data?.url ?? data?.sources?.file ?? data?.sources?.[0]?.file;
+        const source =
+          data?.file ?? data?.url ?? data?.sources?.file ?? data?.sources?.[0]?.file;
         if (typeof source === "string" && source) return source;
-      } catch {}
+      } catch { }
     }
   }
   return null;
@@ -116,17 +122,28 @@ function getMegaPlaySigningKey(script) {
   if (!keyVar) return null;
 
   const keyExpression = script.match(
-    new RegExp(`(?:const|let|var)\\s+${keyVar}\\s*=\\s*(${objectName}\\.[A-Za-z_$][\\w$]*\\(\\d+\\))`)
+    new RegExp(`(?:const|let|var)\\s+${keyVar}\\s*=\\s*(${objectName}\\.[A-Za-z_$][\\w$]*\\(\\d+\\))`),
   )?.[1];
   if (!keyExpression) return null;
 
   try {
-    const context = { console, decodeURI, encodeURI, Math, String, Array, Object, RegExp, Error, SyntaxError };
+    const context = {
+      console,
+      decodeURI,
+      encodeURI,
+      Math,
+      String,
+      Array,
+      Object,
+      RegExp,
+      Error,
+      SyntaxError,
+    };
     context.globalThis = context;
     vm.runInNewContext(
       `${script.slice(0, entry.index)};globalThis.__megaPlaySigningKey=${keyExpression};`,
       context,
-      { timeout: 5000 }
+      { timeout: 5000 },
     );
     return typeof context.__megaPlaySigningKey === "string" ? context.__megaPlaySigningKey : null;
   } catch {
@@ -135,17 +152,23 @@ function getMegaPlaySigningKey(script) {
 }
 
 function signMegaPlayUrl(value, signingKey) {
-  if (!value || !signingKey || /[?&]token=/i.test(value)) return value;
+  if (!value) return { url: null, signed: false };
+  if (/[?&]token=/i.test(value)) return { url: value, signed: true };
+
   const match = String(value).match(/\/([a-f0-9]{32})\/([a-f0-9]{32})\//i);
-  if (!match) return value;
+  if (!match) return { url: value, signed: true };
+
+  if (!signingKey) {
+    return { url: value, signed: false };
+  }
 
   const pathKey = `${match[1].toLowerCase()}/${match[2].toLowerCase()}`;
-  const payload = `${Math.floor(Date.now() / 1000) + 90}|${pathKey}`;
+  const payload = `${Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS}|${pathKey}`;
   const signature = crypto.createHmac("sha256", signingKey).update(payload).digest("base64url");
   const token = `${Buffer.from(payload).toString("base64url")}.${signature}`;
   const endpoint = new URL(value);
   endpoint.searchParams.set("token", token);
-  return endpoint.href;
+  return { url: endpoint.href, signed: true };
 }
 
 function buildSourceUrl(origin, path, fileId) {
@@ -171,50 +194,85 @@ export function canExtractMegaPlay(url) {
   return /megaplay\.[^/]+\/stream\//i.test(String(url));
 }
 
-export async function extractMegaPlayDetails(embedUrl, { fetchImpl = fetch, userAgent = DEFAULT_USER_AGENT, referer } = {}) {
+export async function extractMegaPlayDetails(
+  embedUrl,
+  { fetchImpl = fetch, userAgent = DEFAULT_USER_AGENT, referer } = {},
+) {
   const pageUrl = new URL(String(embedUrl));
   const pageHeaders = {
     "User-Agent": userAgent,
-    "Accept": "text/html,*/*",
-    "Referer": referer ?? `${pageUrl.origin}/`,
+    Accept: "text/html,*/*",
+    Referer: referer ?? `${pageUrl.origin}/`,
   };
   const pageHtml = await fetchText(fetchImpl, pageUrl, pageHeaders);
   const fileId = pageHtml.match(/data-id=["']([^"']+)["']/i)?.[1];
   if (!fileId) throw new Error(`MegaPlay file id not found: ${embedUrl}`);
-  const scriptUrls = [...pageHtml.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)]
-    .map((match) => new URL(match[1], pageUrl).href);
-  const scripts = await Promise.all(scriptUrls.map(async (url) => {
-    try { return await fetchText(fetchImpl, url, { "User-Agent": userAgent, "Referer": pageUrl.href }); } catch { return null; }
-  }));
-  const script = scripts.find((value) => /getSources/i.test(value) && /AES-CBC/i.test(value));
-  const signingScript = scripts.find((value) => value.includes("[a-f0-9]{32}") && value.includes("token="));
+
+  const scriptUrls = [...pageHtml.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(
+    (match) => new URL(match[1], pageUrl).href,
+  );
+  const scripts = await Promise.all(
+    scriptUrls.map(async (url) => {
+      try {
+        return await fetchText(fetchImpl, url, {
+          "User-Agent": userAgent,
+          Referer: pageUrl.href,
+        });
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  const validScripts = scripts.filter((value) => typeof value === "string");
+  const script = validScripts.find((value) => /getSources/i.test(value) && /AES-CBC/i.test(value));
+  const signingScript = validScripts.find(
+    (value) => value.includes("[a-f0-9]{32}") && value.includes("token="),
+  );
   if (!script) throw new Error(`MegaPlay client script not found: ${embedUrl}`);
+
   const { legacy, modern } = getMegaPlayRoutes(script);
   if (!legacy && !modern) throw new Error(`MegaPlay source routes not found: ${embedUrl}`);
+
   const sourceHeaders = {
     "User-Agent": userAgent,
-    "Accept": "application/json,*/*",
-    "Referer": pageUrl.href,
+    Accept: "application/json,*/*",
+    Referer: pageUrl.href,
     "X-Requested-With": "XMLHttpRequest",
   };
   const [modernData, legacyData] = await Promise.all([
-    modern ? fetchJson(fetchImpl, buildSourceUrl(pageUrl.origin, modern, fileId), sourceHeaders).catch(() => null) : null,
-    legacy ? fetchJson(fetchImpl, buildSourceUrl(pageUrl.origin, legacy, fileId), sourceHeaders).catch(() => null) : null,
+    modern
+      ? fetchJson(fetchImpl, buildSourceUrl(pageUrl.origin, modern, fileId), sourceHeaders).catch(
+        () => null,
+      )
+      : null,
+    legacy
+      ? fetchJson(fetchImpl, buildSourceUrl(pageUrl.origin, legacy, fileId), sourceHeaders).catch(
+        () => null,
+      )
+      : null,
   ]);
+
   const signingKey = signingScript ? getMegaPlaySigningKey(signingScript) : null;
-  const modernUrl = signMegaPlayUrl(
+  const modernSigned = signMegaPlayUrl(
     modernData?.sources?.file ?? decryptMegaPlaySource(modernData?.enc, script),
-    signingKey
+    signingKey,
   );
-  const legacyUrl = signMegaPlayUrl(
+  const legacySigned = signMegaPlayUrl(
     legacyData?.sources?.file ?? decryptMegaPlaySource(legacyData?.enc, script),
-    signingKey
+    signingKey,
   );
+
   const sources = [
-    modernUrl ? { url: modernUrl, variant: "modern" } : null,
-    legacyUrl ? { url: legacyUrl, variant: "legacy" } : null,
-  ].filter((source, index, all) => source && all.findIndex((candidate) => candidate?.url === source.url) === index);
+    modernSigned.url ? { url: modernSigned.url, variant: "modern", signed: modernSigned.signed } : null,
+    legacySigned.url ? { url: legacySigned.url, variant: "legacy", signed: legacySigned.signed } : null,
+  ].filter(
+    (source, index, all) =>
+      source && all.findIndex((candidate) => candidate?.url === source.url) === index,
+  );
+
   if (!sources.length) throw new Error(`MegaPlay response has no sources: ${embedUrl}`);
+
   const metadata = modernData ?? legacyData ?? {};
   return {
     origin: pageUrl.origin,
