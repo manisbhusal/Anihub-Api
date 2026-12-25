@@ -1,17 +1,19 @@
 import { getMedia } from "./core/anilist.js";
 import { mapAnimeIds } from "./core/mapper.js";
-import mkissaHandler from "./providers/mkissa.js";
+import anihqHandler from "./providers/anihq.js";
 import reanimeHandler from "./providers/reanime.js";
 import anikotoHandler from "./providers/anikoto.js";
 import animeggHandler from "./providers/animegg.js";
 import animenosubHandler from "./providers/animenosub.js";
 import anizoneHandler from "./providers/anizone.js";
-import aniwavesHandler from "./providers/aniwaves.js";
-import senshiHandler from "./providers/senshi.js";
+import pahenimeHandler from "./providers/pahenime.js";
 import kaaHandler from "./providers/kickassanime.js";
 import animedunyaHandler from "./providers/animedunya.js";
 import animeonsenHandler from "./providers/animeonsen.js";
 import anipmHandler from "./providers/anipm.js";
+import animeheavenHandler from "./providers/animeheaven.js";
+import mmaniHandler from "./providers/mmani.js";
+import animesaltHandler from "./providers/animesalt.js";
 import { getEpisodesResponse, getFilteredEpisodesResponse } from "./core/episode-cache.js";
 import { resolveProviders } from "./core/episode-strategy.js";
 import { getAsync, setAsync, isFresh, mapTTL, WATCH_TTL, _CACHE_ENABLED } from "./core/smartcache.js";
@@ -129,17 +131,13 @@ export default {
       }
     }
 
-    m = path.match(/^\/watch\/mkissa\/(\d+)\/(sub|dub)\/mkissa-(\d+)\/?$/);
+    m = path.match(/^\/watch\/anihq\/(\d+)\/(sub|dub)\/anihq-(\d+(?:\.\d+)?)\/?$/);
     if (m) {
       const [, id, audio, ep] = m;
       return cachedWatch(
-        `watch:mkissa:${id}:${audio}:${ep}`,
-        () => mkissaHandler.fetch(request)
+        `watch:anihq:${id}:${audio}:${ep}`,
+        () => anihqHandler.fetch(request)
       );
-    }
-
-    if (path.match(/^\/captcha\/mkissa\/?$/)) {
-      return mkissaHandler.fetch(request);
     }
 
     m = path.match(/^\/watch\/reanime\/(\d+)\/(sub|dub)\/reanime-(\d+)\/?$/);
@@ -194,24 +192,29 @@ export default {
       );
     }
 
-    m = path.match(/^\/watch\/aniwaves\/(\d+)\/(sub|dub)\/aniwaves-(\d+)\/?$/);
+    m = path.match(/^\/watch\/pahenime\/(\d+)\/(sub|dub)\/pahenime-(\d+(?:\.\d+)?)\/?$/);
     if (m) {
       const [, id, audio, ep] = m;
       return cachedWatch(
-        `watch:aniwaves:${id}:${audio}:${ep}`,
-        () => aniwavesHandler.fetch(request)
-      );
-    }
-
-    m = path.match(/^\/watch\/senshi\/(\d+)\/(sub|dub)\/senshi-(\d+)\/?$/);
-    if (m) {
-      const [, id, audio, ep] = m;
-      return cachedWatch(
-        `watch:senshi:${id}:${audio}:${ep}`,
-        () => senshiHandler.fetch(request),
+        `watch:pahenime:${id}:${audio}:${ep}`,
+        () => pahenimeHandler.fetch(request),
         SIGNED_STREAM_WATCH_TTL
       );
     }
+
+    if (path === "/stream/pahenime") return pahenimeHandler.fetch(request);
+
+    m = path.match(/^\/watch\/animesalt\/(\d+)\/(sub|dub)\/animesalt-([a-z0-9-]+)\/?$/i);
+    if (m) {
+      const [, id, audio, ep] = m;
+      return cachedWatch(
+        `watch:animesalt:${id}:${audio}:${ep}`,
+        () => animesaltHandler.fetch(request),
+        SIGNED_STREAM_WATCH_TTL
+      );
+    }
+
+    if (/^\/stream\/animesalt\//i.test(path)) return animesaltHandler.fetch(request);
 
     m = path.match(/^\/watch\/kaa\/(\d+)\/(sub|dub)\/kaa-(\d+)\/?$/);
     if (m) {
@@ -250,42 +253,67 @@ export default {
       );
     }
 
+    m = path.match(/^\/watch\/animeheaven\/(\d+)\/(sub|dub)\/animeheaven-(\d+)\/?$/);
+    if (m) {
+      const [, id, audio, ep] = m;
+      return cachedWatch(
+        `watch:animeheaven:${id}:${audio}:${ep}`,
+        () => animeheavenHandler.fetch(request),
+        SIGNED_STREAM_WATCH_TTL
+      );
+    }
+
+    m = path.match(/^\/watch\/mmani\/(\d+)\/(sub|dub)\/mmani-(\d+)\/?$/);
+    if (m) {
+      const [, id, audio, ep] = m;
+      return cachedWatch(
+        `watch:mmani:${id}:${audio}:${ep}`,
+        () => mmaniHandler.fetch(request),
+        SIGNED_STREAM_WATCH_TTL
+      );
+    }
+
     if (path.startsWith("/watch/")) return json({ error: "Not found" }, 404);
 
     return json({
       name: `Anivexa API ${env?.API_VERSION ?? "unknown"}`,
       cache: _CACHE_ENABLED,
       providers: [
-        "mkissa",
+        "anihq",
         "reanime",
         "anikoto",
         "animegg",
         "animenosub",
         "anizone",
-        "aniwaves",
-        "senshi",
+        "pahenime",
+        "animesalt",
         "kaa",
         "animedunya",
         "animeonsen",
         "anipm",
+        "animeheaven",
+        "mmani",
       ],
       routes: [
         "/map/:anilistId",
         "/episodes/:anilistId",
         "/episodes/:provider[/:provider...]/:anilistId?map=true|false",
-        "/watch/mkissa/:id/sub|dub/mkissa-:ep",
+        "/watch/anihq/:id/sub|dub/anihq-:ep",
         "/watch/reanime/:id/sub|dub/reanime-:ep",
         "/stream/reanime/:id/sub|dub/:ep",
         "/watch/anikoto/:id/sub|dub/anikoto-:ep",
         "/watch/animegg/:id/sub|dub/animegg-:ep",
         "/watch/animenosub/:id/sub|dub/animenosub-:ep",
         "/watch/anizone/:id/sub|dub/anizone-:ep",
-        "/watch/aniwaves/:id/sub|dub/aniwaves-:ep",
-        "/watch/senshi/:id/sub|dub/senshi-:ep",
+        "/watch/pahenime/:id/sub|dub/pahenime-:ep",
+        "/watch/animesalt/:id/sub|dub/animesalt-:ep",
+        "/stream/animesalt/:episodeSlug/sub|dub",
         "/watch/kaa/:id/sub|dub/kaa-:ep",
         "/watch/animedunya/:id/sub|dub/animedunya-:ep",
         "/watch/animeonsen/:id/sub|dub/animeonsen-:ep",
         "/watch/anipm/:id/sub|dub/anipm-:ep",
+        "/watch/animeheaven/:id/sub|dub/animeheaven-:ep",
+        "/watch/mmani/:id/sub|dub/mmani-:ep",
       ],
     });
   },

@@ -5,6 +5,7 @@ import {
   expectedCount,
   json,
   titleIdentityScore,
+  titleMarkersConflict,
 } from "../core/new-provider-utils.js";
 import { getMedia } from "../core/anilist.js";
 import {
@@ -14,7 +15,7 @@ import {
   SHOW_IDENTITY_TTL,
 } from "../core/smartcache.js";
 
-const BASE = "https://kaa.lt";
+const BASE = "https://kaa.al";
 const HLS_BASE = "https://hls.krussdomi.com/manifest";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const H = { "User-Agent": UA, Accept: "application/json" };
@@ -96,6 +97,7 @@ function scoreCandidate(candidate, titles, seasonYear, anilistFormat) {
   const titleJp = candidate.title || "";
   const kaaYear = Number(candidate.year);
   const kaaType = (candidate.type || "").toLowerCase();
+  if (titleMarkersConflict(titles, [titleEn, titleJp, candidate.slug], anilistFormat, { allowMissing: true })) return 0;
 
   const base = titleIdentityScore(titles, [titleEn, titleJp, candidate.slug]);
 
@@ -118,7 +120,7 @@ function scoreCandidate(candidate, titles, seasonYear, anilistFormat) {
 }
 
 async function resolveSeries(anilistId, ctx = {}) {
-  const cacheKey = `np:match2:kaa:${anilistId}`;
+  const cacheKey = `np:match4:kaa:${anilistId}`;
   const cached = cacheGet(cacheKey);
   if (isFresh(cached)) return cached.data;
 
